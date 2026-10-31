@@ -222,6 +222,22 @@
             android:exported="false"
             android:label="@string/mochipic_menu_wifi" />
 
+        <!-- 漫画翻訳（PC）のページの「MochiPic で選ぶ」から開き、選んだ画像を漫画翻訳へ送る（2026-10-31） -->
+        <activity
+            android:name=".mochipic.MangaSendActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/mochipic_manga_send"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mochipic" android:host="manga" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".mochipic.ScanFoldersActivity"
             android:configChanges="orientation"

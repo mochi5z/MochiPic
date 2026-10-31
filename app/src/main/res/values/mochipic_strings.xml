@@ -160,4 +160,17 @@
     <string name="mochipic_wifi_progress">Sending %1$d / %2$d: %3$s</string>
     <string name="mochipic_wifi_done">Done: %1$d sent, %2$d failed</string>
     <string name="mochipic_wifi_cancelled">Cancelled (%1$d sent)</string>
+    <string name="mochipic_manga_send">Send to Manga Translator</string>
+    <string name="mochipic_manga_to">Destination: Manga Translator on %1$s</string>
+    <string name="mochipic_manga_confirm">Send the images you pick to the Manga Translator at %1$s?\n\nOnly allow your own PC.</string>
+    <string name="mochipic_manga_allow">Allow and pick</string>
+    <string name="mochipic_manga_progress">Sending %1$d / %2$d: %3$s</string>
+    <string name="mochipic_manga_done">Sent %1$d image(s) to Manga Translator</string>
+    <string name="mochipic_manga_failed">Could not send (HTTP %1$d) %2$s</string>
+    <string name="mochipic_manga_cancelled">Cancelled</string>
+    <string name="mochipic_manga_unreadable">Cannot read %1$s</string>
+    <string name="mochipic_manga_bad_server">The destination is not a PC on your home network or Tailscale, so nothing was sent.</string>
+    <string name="mochipic_manga_pick_again">Pick images</string>
+    <string name="mochipic_manga_retry">Try again</string>
+    <string name="mochipic_manga_close">Close</string>
 </resources>
