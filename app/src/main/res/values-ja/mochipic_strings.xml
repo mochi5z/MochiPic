@@ -177,4 +177,17 @@
     <string name="mochipic_group_unset">グループを解除</string>
     <string name="mochipic_group_unset_confirm">「%1$s」のグループを解除しますか？フォルダと画像はそのまま残ります。</string>
     <string name="mochipic_group_open">1 つのアルバムとして開く</string>
+    <string name="mochipic_manga_send">漫画翻訳へ送る</string>
+    <string name="mochipic_manga_to">送り先: %1$s の漫画翻訳</string>
+    <string name="mochipic_manga_confirm">選んだ画像を %1$s の漫画翻訳へ送りますか？\n\n自分の PC のときだけ許可してください。</string>
+    <string name="mochipic_manga_allow">許可して選ぶ</string>
+    <string name="mochipic_manga_progress">送信中 %1$d / %2$d: %3$s</string>
+    <string name="mochipic_manga_done">%1$d 枚を漫画翻訳へ送りました</string>
+    <string name="mochipic_manga_failed">送れませんでした（HTTP %1$d）%2$s</string>
+    <string name="mochipic_manga_cancelled">中止しました</string>
+    <string name="mochipic_manga_unreadable">%1$s を読み込めません</string>
+    <string name="mochipic_manga_bad_server">送り先が家の LAN か Tailscale の PC ではないため、送りませんでした。</string>
+    <string name="mochipic_manga_pick_again">画像を選ぶ</string>
+    <string name="mochipic_manga_retry">もう一度送る</string>
+    <string name="mochipic_manga_close">閉じる</string>
 </resources>
