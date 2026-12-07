@@ -481,6 +481,25 @@ private var noMediaCache: Pair<Long, ArrayList<String>>? = null
 @Volatile
 private var noMediaForceRefresh = false
 
+/** 足し算だけで済ませた .nomedia の一覧を、後で全件確かめ直す必要があるか。 */
+@Volatile
+private var noMediaNeedsVerify = false
+
+/**
+ * MochiPic 2026-12-07: 起動時に .nomedia の一覧を足し算だけで済ませたときは、一覧を出した後に全件を確かめ直す。
+ * 変わっていたら（.nomedia を消した・移したなど）true を返す（呼び出し側で一覧を読み直す）。裏のスレッドで呼ぶ。
+ */
+fun Context.verifyNoMediaLater(): Boolean {
+    if (!noMediaNeedsVerify) return false
+    noMediaNeedsVerify = false
+    val stamp = org.fossify.gallery.mochipic.LoadCache.fullStamp(this)
+    val fresh = getNoMediaFoldersUncached()
+    val cached = noMediaCache?.second ?: org.fossify.gallery.mochipic.LoadCache.loadNoMedia(this, stamp) ?: ArrayList()
+    org.fossify.gallery.mochipic.LoadCache.saveNoMedia(this, stamp, fresh)
+    noMediaCache = android.os.SystemClock.uptimeMillis() to ArrayList(fresh)
+    return fresh.toHashSet() != cached.toHashSet()
+}
+
 /** フォルダを隠した・戻したときに呼ぶ。 */
 fun invalidateNoMediaCache() {
     noMediaCache = null
@@ -497,6 +516,14 @@ fun Context.getNoMediaFoldersSync(): ArrayList<String> {
     if (!noMediaForceRefresh) {
         org.fossify.gallery.mochipic.LoadCache.loadNoMedia(this, stamp)?.let {
             noMediaCache = now to ArrayList(it)
+            return it
+        }
+        // MochiPic 2026-12-07 (v0.1.14): Android の一覧が少し変わっただけなら、保存した結果に「新しく増えた .nomedia」だけを足して使う。
+        // 消えた .nomedia は分からないので、一覧を出した後に裏で全件を確かめ直す（verifyNoMediaLater）
+        org.fossify.gallery.mochipic.LoadCache.loadNoMediaIncremental(this, stamp)?.let {
+            noMediaCache = now to ArrayList(it)
+            org.fossify.gallery.mochipic.LoadCache.saveNoMedia(this, stamp, it)
+            noMediaNeedsVerify = true
             return it
         }
     }
@@ -881,6 +908,7 @@ fun Context.getCachedDirectories(
         } catch (e: Exception) {
             ArrayList()
         }
+        org.fossify.gallery.mochipic.StartupTrace.mark("データベースを読む（${directories.size} フォルダ）")
 
         if (!config.showRecycleBinAtFolders) {
             directories.removeAll { it.isRecycleBin() }
@@ -898,6 +926,7 @@ fun Context.getCachedDirectories(
         // MochiPic: 隠しフォルダを表示しているときは .nomedia の場所は要らない（端末の全ファイルを探す問い合わせをしない）
         val folderNoMediaStatuses = HashMap<String, Boolean>()
         val noMediaFolders = if (shouldShowHidden) ArrayList() else getNoMediaFoldersSync()
+        org.fossify.gallery.mochipic.StartupTrace.mark(".nomedia の一覧")
         noMediaFolders.forEach { folder ->
             folderNoMediaStatuses["$folder/$NOMEDIA"] = true
         }
@@ -916,6 +945,7 @@ fun Context.getCachedDirectories(
             }.also { visible -> org.fossify.gallery.mochipic.LoadCache.remember(visibilityKey, it.path, visible) }
         } as ArrayList<Directory>
 
+        org.fossify.gallery.mochipic.StartupTrace.mark("表示してよいかの判定")
         val filterMedia = config.filterMedia
         filteredDirectories = (when {
             getVideosOnly -> filteredDirectories.filter { it.types and TYPE_VIDEOS != 0 }

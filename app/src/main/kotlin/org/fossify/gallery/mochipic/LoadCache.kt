@@ -44,6 +44,55 @@ object LoadCache {
         return ArrayList(text.split('\n').filter { it.isNotEmpty() })
     }
 
+    /**
+     * 2026-12-07 (v0.1.14): 前回の状態から少しだけ変わったとき、保存した .nomedia の場所に「前回より後に増えた .nomedia」だけを足して返す。
+     * Android の一覧の作り直し（version の変化）やボリュームの増減があれば null（全件を探し直す）。
+     * 消えた .nomedia はここでは分からないので、呼び出し側で後から全件を確かめ直すこと。
+     */
+    fun loadNoMediaIncremental(context: Context, stamp: String?): ArrayList<String>? {
+        if (stamp == null || !isRPlus()) return null
+        val p = prefs(context)
+        val oldStamp = p.getString("nomedia_stamp", null) ?: return null
+        val text = p.getString("nomedia_list", null) ?: return null
+        val old = parseStamp(oldStamp) ?: return null
+        val now = parseStamp(stamp) ?: return null
+        if (old.keys != now.keys) return null
+        if (now.any { (vol, vg) -> old[vol]?.first != vg.first }) return null
+        val folders = LinkedHashSet(text.split('\n').filter { it.isNotEmpty() })
+        try {
+            for ((vol, vg) in now) {
+                val oldGen = old[vol]?.second ?: return null
+                if (vg.second == oldGen) continue
+                val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? AND ${MediaStore.Files.FileColumns.TITLE} LIKE ? " +
+                    "AND ${MediaStore.MediaColumns.GENERATION_MODIFIED} > ?"
+                val args = arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_NONE.toString(), "%.nomedia%", oldGen.toString())
+                context.contentResolver.query(
+                    MediaStore.Files.getContentUri(vol), arrayOf(MediaStore.Files.FileColumns.DATA), selection, args, null,
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val path = c.getString(0) ?: continue
+                        val f = java.io.File(path)
+                        if (f.name == ".nomedia" && f.exists()) f.parent?.let { folders.add(it) }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            return null
+        }
+        return ArrayList(folders)
+    }
+
+    /** 「ボリューム:version:generation」をカンマでつないだもの → ボリューム → (version, generation)。 */
+    fun parseStamp(stamp: String): Map<String, Pair<String, Long>>? = try {
+        stamp.split(',').filter { it.isNotEmpty() }.associate {
+            val gen = it.substringAfterLast(':').toLong()
+            val rest = it.substringBeforeLast(':')
+            rest.substringBefore(':') to (rest.substringAfter(':') to gen)   // ボリューム名に : は無い。version には入りうる
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     fun saveNoMedia(context: Context, stamp: String?, folders: List<String>) {
         if (stamp == null) return
         prefs(context).edit().putString("nomedia_stamp", stamp).putString("nomedia_list", folders.joinToString("\n")).apply()

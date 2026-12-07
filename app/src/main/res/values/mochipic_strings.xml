@@ -189,4 +189,6 @@
     <string name="mochipic_manga_pick_again">Pick images</string>
     <string name="mochipic_manga_retry">Try again</string>
     <string name="mochipic_manga_close">Close</string>
+    <string name="mochipic_load_trace">Loading record</string>
+    <string name="mochipic_load_trace_none">No record yet (open the album list once)</string>
 </resources>

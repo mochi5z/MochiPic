@@ -61,6 +61,16 @@ class MochiPicPrefs(context: Context) {
         get() = prefs.getString("last_scan_state", null)
         set(value) = prefs.edit().putString("last_scan_state", value).apply()
 
+    /** 作者ごとのグループの一覧（起動直後にファイルを調べずに一覧をまとめるため。AuthorGroup.encodeSaved の形）。 */
+    var authorGroups: String
+        get() = prefs.getString("author_groups", "") ?: ""
+        set(value) = prefs.edit().putString("author_groups", value).apply()
+
+    /** 直近の起動で、アルバム一覧が出るまでの段階ごとの時間（StartupTrace.encode の形）。 */
+    var lastStartupTrace: String
+        get() = prefs.getString("last_startup_trace", "") ?: ""
+        set(value) = prefs.edit().putString("last_startup_trace", value).apply()
+
     /** 探索フォルダー（空ならストレージ全体を探す）。 */
     var scanFolders: Set<String>
         get() = prefs.getStringSet("scan_folders", emptySet())!!.toSet()

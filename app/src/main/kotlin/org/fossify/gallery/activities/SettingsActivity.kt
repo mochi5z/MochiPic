@@ -275,6 +275,18 @@ class SettingsActivity : SimpleActivity() {
                 binding.settingsMochiLoadMode.text = loadModeText()
             }
         }
+        // 2026-12-07: 読み込みの記録（直近の起動で、アルバム一覧が出るまでの段階ごとの時間）
+        val trace = prefs.lastStartupTrace
+        binding.settingsMochiLoadTrace.text = org.fossify.gallery.mochipic.StartupTrace.summary(trace)
+            ?: getString(R.string.mochipic_load_trace_none)
+        binding.settingsMochiLoadTraceHolder.setOnClickListener {
+            val text = org.fossify.gallery.mochipic.StartupTrace.describe(prefs.lastStartupTrace)
+                ?: getString(R.string.mochipic_load_trace_none)
+            org.fossify.commons.dialogs.ConfirmationDialog(
+                this, text, positive = org.fossify.commons.R.string.ok, negative = 0,
+                dialogTitle = getString(R.string.mochipic_load_trace),
+            ) {}
+        }
         binding.settingsMochiDetailedSort.isChecked = prefs.detailedMediaSort
         binding.settingsMochiDetailedSortHolder.setOnClickListener {
             binding.settingsMochiDetailedSort.toggle()

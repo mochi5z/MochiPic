@@ -99,6 +99,7 @@ import org.fossify.gallery.extensions.getDirsToShow
 import org.fossify.gallery.extensions.getDistinctPath
 import org.fossify.gallery.extensions.getFavoritePaths
 import org.fossify.gallery.extensions.getNoMediaFoldersSync
+import org.fossify.gallery.extensions.verifyNoMediaLater
 import org.fossify.gallery.extensions.getOTGFolderChildrenNames
 import org.fossify.gallery.extensions.getSortedDirectories
 import org.fossify.gallery.extensions.handleExcludedFolderPasswordProtection
@@ -207,6 +208,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        org.fossify.gallery.mochipic.StartupTrace.start(this)  // MochiPic 2026-12-07: 一覧が出るまでの時間を記録する
         setContentView(binding.root)
         appLaunched(BuildConfig.APPLICATION_ID)
 
@@ -497,12 +499,13 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             findItem(R.id.stop_showing_excluded).isVisible = config.temporarilyShowExcluded
         }
 
-        // MochiPic: QP-Gallery と同じく、上部バーは 並べ替え・表示モード・隠しフォルダの切り替え、︙は 検索・読み込むフォルダの追加 だけ
+        // MochiPic: QP-Gallery と同じく、上部バーは 並べ替え・表示モード・隠しフォルダの切り替え、︙は 検索・読み込むフォルダの追加・新しいフォルダ だけ
+        // （2026-12-07: ︙に「新しいフォルダ」を戻した。場所を選んで作ると、空のうちも一覧に出る＝Fossify の tempFolderPath）
         if (!mIsThirdPartyIntent) {
             binding.mainMenu.requireToolbar().menu.apply {
                 listOf(
                     R.id.filter, R.id.temporarily_show_excluded, R.id.stop_showing_excluded, R.id.set_as_default_folder,
-                    R.id.create_new_folder, R.id.open_recycle_bin, R.id.column_count, R.id.settings, R.id.about,
+                    R.id.open_recycle_bin, R.id.column_count, R.id.settings, R.id.about,
                     R.id.more_apps_from_us, R.id.open_camera, R.id.show_all,
                 ).forEach { findItem(it)?.isVisible = false }
             }
@@ -1269,13 +1272,20 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         var isPlaceholderVisible = dirs.isEmpty()
 
-        // MochiPic 2026-12-07: 作者ごとのグループかどうか（フォルダごとのファイル確認）は、ここ（裏のスレッド）で先に済ませる。
-        // 画面のスレッドで調べると、フォルダが多い端末では起動時に「アプリが応答していません」になる
-        AuthorGroup.prefetch(dirs)
+        // MochiPic 2026-12-07 (v0.1.14): 作者ごとのグループは、保存しておいた一覧だけでまとめて先に表示する（ファイルは調べない）。
+        // 目印ファイルの確認は表示の後で、一覧のフォルダの親と知っているグループだけを調べる。変わっていたら表示を直す
+        AuthorGroup.loadSaved(this)
+        org.fossify.gallery.mochipic.StartupTrace.mark("保存済みの一覧")
         runOnUiThread {
             checkPlaceholderVisibility(dirs)
             setupAdapter(dirs.clone() as ArrayList<Directory>)
+            org.fossify.gallery.mochipic.StartupTrace.mark("一覧を表示")
         }
+        if (AuthorGroup.refresh(dirs)) {
+            runOnUiThread { setupAdapter(dirs.clone() as ArrayList<Directory>) }
+        }
+        AuthorGroup.save(this)
+        org.fossify.gallery.mochipic.StartupTrace.mark("グループの確認")
 
         // cached folders have been loaded, recheck folders one by one starting with the first displayed
         mLastMediaFetcher?.shouldStop = true
@@ -1284,6 +1294,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         // MochiPic: Android の画像の一覧に前回から変化がなければ、フォルダを調べ直さない。変化があれば変わったフォルダだけ調べる
         val mochiStateNow = mLastMediaFetcher!!.currentScanState(mochiScanSettings())
         val mochiStateOld = MediaFetcher.ScanState.decode(mochiPrefs.lastScanState)
+        org.fossify.gallery.mochipic.StartupTrace.mark("変化の確認")
         val mochiForce = mochiForceRescan
         mochiForceRescan = false
         var mochiChanged: Set<String>? = null
@@ -1298,12 +1309,16 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
                 if (config.appRunCount > 1) {
                     checkLastMediaChanged()
                 }
+                org.fossify.gallery.mochipic.StartupTrace.finish("完了（前回から変化なし）")
+                mochiVerifyNoMediaLater()
                 return
             }
         }
 
         // MochiPic: 標準は Android の画像の一覧を 1 回読むだけで一覧を作る（設定で「フォルダを直接読み込む」にすると従来の方式）
         if (mochiPrefs.loadMode == org.fossify.gallery.mochipic.MochiPicPrefs.LOAD_MEDIASTORE && mochiQuickLoad(dirs, mochiStateNow, mochiStateOld, mochiForce)) {
+            org.fossify.gallery.mochipic.StartupTrace.finish("完了（高速方式）")
+            mochiVerifyNoMediaLater()
             return
         }
 
@@ -1570,6 +1585,8 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
 
         flushPendingSetup(dirs)
+        org.fossify.gallery.mochipic.StartupTrace.finish("完了（全フォルダ走査）")
+        mochiVerifyNoMediaLater()
         mLoadedInitialPhotos = true
         if (mochiStateNow != null) {
             mochiPrefs.lastScanState = mochiStateNow.encode()  // 最後まで調べ終えたときだけ覚える
@@ -1678,10 +1695,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     ) {
         val currAdapter = binding.directoriesGrid.adapter
         // MochiPic: 2026-11-11 作者ごとのグループは、巻フォルダをまとめて 1 項目にする（AuthorGroup）
-        // 2026-12-07: 画面のスレッドではファイルを調べず、裏で確かめておいた結果（AuthorGroup.prefetch）だけを使う
+        // 2026-12-07: ファイルは調べず、分かっている結果（AuthorGroup.loadSaved / refresh）だけを使う（どのスレッドからでも）
         val distinctDirs = AuthorGroup.collapse(
             dirs.distinctBy { it.path.getDistinctPath() },
-            cachedOnly = android.os.Looper.myLooper() == android.os.Looper.getMainLooper(),
+            cachedOnly = true,
         )
 
         val sortedDirs = getSortedDirectories(distinctDirs)
@@ -2045,7 +2062,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
         }
         mochiCurrentDirs = ArrayList(dirs)
         mochiCurrentSettings = mochiScanSettings()
+        // 新しく見つかったフォルダの親がグループか（親だけを調べる）
+        if (AuthorGroup.refresh(dirs)) AuthorGroup.save(this)
         setupAdapter(dirs)
+        org.fossify.gallery.mochipic.StartupTrace.mark("差分を読み込んで表示")
         mLoadedInitialPhotos = true
         if (result.incomplete && mochiIncompleteRetries < 5) {
             // 解凍中などで書き込み途中のファイルがあった: 状態は覚えず、1 秒後にもう一度読む（0 バイトの画像などで続かないよう 5 回まで）
@@ -2076,6 +2096,23 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
             checkLastMediaChanged()
         }
         return true
+    }
+
+    /**
+     * MochiPic 2026-12-07 (v0.1.14): 起動時に .nomedia の一覧を足し算だけで済ませたときは、表示した後（3 秒後）に裏で全件を確かめ直す。
+     * 変わっていたら（.nomedia を消した・移したなど）、一覧を全部読み直す。
+     */
+    private fun mochiVerifyNoMediaLater() {
+        mLastMediaHandler.postDelayed({
+            if (isDestroyed || isFinishing) return@postDelayed
+            ensureBackgroundThread {
+                if (verifyNoMediaLater() && !isDestroyed && !isFinishing) {
+                    mochiCurrentDirs = null
+                    mochiForceRescan = true
+                    runOnUiThread { if (!isDestroyed && !isFinishing) getDirectories() }
+                }
+            }
+        }, 3000)
     }
 
     /** 読み込み方の作りを変えたら上げる（更新後の最初の 1 回だけ、全件読み直して保存済みの一覧を作り直す）。 */

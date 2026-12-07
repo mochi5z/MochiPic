@@ -48,31 +48,45 @@ class AuthorGroupTest {
     private fun dir(path: String, count: Int) =
         org.fossify.gallery.models.Directory(null, path, "$path/1.jpg", java.io.File(path).name, count, 0L, 0L, 0L, 0, 1, "")
 
-    /** 2026-12-07: 画面のスレッド用（cachedOnly）は、prefetch で確かめた結果だけでまとめる（ファイルを調べない）。 */
+    /** 2026-12-07 (v0.1.14): 一覧の表示（cachedOnly）は、分かっている結果だけでまとめる。確かめるのは refresh（親フォルダだけ）。 */
     @Test
-    fun cachedOnlyCollapseUsesPrefetchedResults() {
+    fun cachedOnlyCollapseUsesRefreshedResults() {
         val root = java.nio.file.Files.createTempDirectory("mochigroup").toFile()
         try {
             val author = java.io.File(root, "作者A").apply { mkdirs() }
             java.io.File(author, "1巻").mkdirs()
             java.io.File(author, "2巻").mkdirs()
-            AuthorGroup.clearCache()
+            java.io.File(author, ".mochigroup").writeText("# MochiPic group\n1巻\n2巻\n")
+            AuthorGroup.forgetAll()
             val dirs = listOf(dir("${author.path}/2巻", 3), dir("${author.path}/1巻", 2))
-            AuthorGroup.writeMarker(author.path, listOf("1巻", "2巻"))
-            AuthorGroup.clearCache()
 
             // まだ確かめていない: まとめない（ファイルも調べない）
             assertEquals(2, AuthorGroup.collapse(dirs, cachedOnly = true).size)
 
-            AuthorGroup.prefetch(dirs)
+            assertEquals(true, AuthorGroup.refresh(dirs))      // 親（作者A）を確かめてグループと分かった
+            assertEquals(false, AuthorGroup.refresh(dirs))     // 2 回目は変化なし
             val collapsed = AuthorGroup.collapse(dirs, cachedOnly = true)
             assertEquals(1, collapsed.size)
             assertEquals(author.path, collapsed[0].path)
             assertEquals(5, collapsed[0].mediaCnt)
             assertEquals("${author.path}/1巻/1.jpg", collapsed[0].tmb)   // 目印ファイルの順（1巻が先）
+
+            // 目印ファイルを消すと、refresh で外れる
+            java.io.File(author, ".mochigroup").delete()
+            assertEquals(true, AuthorGroup.refresh(dirs))
+            assertEquals(2, AuthorGroup.collapse(dirs, cachedOnly = true).size)
         } finally {
-            AuthorGroup.clearCache()
+            AuthorGroup.forgetAll()
             root.deleteRecursively()
         }
+    }
+
+    /** 保存の形（起動直後にファイルを調べずに使う一覧）。 */
+    @Test
+    fun savedGroupsRoundTrip() {
+        val text = "/sdcard/作者A\t1巻\u001F2巻\n/sdcard/作者B\t"
+        val decoded = AuthorGroup.decodeSaved(text)
+        assertEquals(listOf("/sdcard/作者A" to listOf("1巻", "2巻"), "/sdcard/作者B" to emptyList<String>()), decoded)
+        assertEquals(emptyList<Pair<String, List<String>>>(), AuthorGroup.decodeSaved(""))
     }
 }

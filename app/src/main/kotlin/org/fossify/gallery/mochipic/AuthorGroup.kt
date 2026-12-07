@@ -33,7 +33,8 @@ object AuthorGroup {
     const val HEADER = "# MochiPic group"
     const val EXTRA_GROUP = "mochipic_group"
 
-    private class Info(val order: List<String>, val stamp: Long, val checkedAt: Long = System.currentTimeMillis())
+    /** path: 実際の場所。stamp: 目印ファイルの更新日時（保存した結果から作ったときは -1）。 */
+    private class Info(val path: String, val order: List<String>, val stamp: Long, val checkedAt: Long = System.currentTimeMillis())
 
     /** 目印ファイルの中身（場所の小文字 → 並び順）。目印ファイルの更新日時が変わったら読み直す。 */
     private val infos = ConcurrentHashMap<String, Info>()
@@ -54,11 +55,25 @@ object AuthorGroup {
 
     fun key(path: String) = path.trimEnd('/').lowercase(Locale.ROOT)
 
-    /** 確かめた結果を忘れる（引っ張って更新したとき・自分でグループを変えたとき）。 */
+    /**
+     * 確かめ直す印を付ける（引っ張って更新したとき・自分でグループを変えたとき）。
+     * 2026-12-07: グループの一覧（[infos]）は消さない。消すと、確かめ直すまでの間グループがばらけて表示されるため。
+     * 次の [refresh] で目印ファイルを確かめ直す。
+     */
     fun clearCache() {
+        notGroups.clear()
+        covers.clear()
+        infos.replaceAll { _, v -> Info(v.path, v.order, v.stamp, 0L) }
+    }
+
+    /** すべて忘れる（単体テスト用）。 */
+    fun forgetAll() {
         notGroups.clear()
         infos.clear()
         covers.clear()
+        shownGroups.clear()
+        savedSnapshot = null
+        savedLoaded = false
     }
 
     // ---------------------------------------------------------------- 判定・目印ファイル
@@ -78,7 +93,7 @@ object AuthorGroup {
         }
         notGroups.remove(k)
         val old = infos[k]
-        infos[k] = if (old?.stamp == stamp) Info(old.order, stamp) else Info(parseMarker(readText(marker)), stamp)
+        infos[k] = if (old?.stamp == stamp) Info(old.path, old.order, stamp) else Info(path.trimEnd('/'), parseMarker(readText(marker)), stamp)
         return true
     }
 
@@ -96,9 +111,10 @@ object AuthorGroup {
 
     /** 目印ファイルを書く（グループに指定・並び順の保存）。成功すれば true。 */
     fun writeMarker(groupPath: String, order: List<String>): Boolean = try {
-        File(groupPath, MARKER).writeText(markerText(order), Charsets.UTF_8)
+        val f = File(groupPath, MARKER)
+        f.writeText(markerText(order), Charsets.UTF_8)
         notGroups.remove(key(groupPath))
-        infos.remove(key(groupPath))
+        infos[key(groupPath)] = Info(groupPath.trimEnd('/'), order, f.lastModified())   // すぐ一覧に反映できるように覚えておく
         true
     } catch (e: Exception) {
         false
@@ -161,7 +177,7 @@ object AuthorGroup {
      * 何度当てても同じ結果になる（まとめた項目をもう一度渡してもそのまま）。
      */
     fun collapse(dirs: List<Directory>, cachedOnly: Boolean = false): ArrayList<Directory> {
-        // 2026-12-07: 画面のスレッドから呼ぶときは cachedOnly = true（ファイルを調べず、[prefetch] で確かめた結果だけを使う）。
+        // 2026-12-07: 一覧の表示では cachedOnly = true（ファイルを調べず、[loadSaved] と [refresh] で分かっている結果だけを使う）。
         // フォルダごとにファイルを調べると、フォルダが多い端末では起動時に「アプリが応答していません」になるため
         val check: (String) -> Boolean = if (cachedOnly) ::isKnownGroup else ::isGroup
         val groupOf = java.util.IdentityHashMap<Directory, String>()   // 同じ内容の項目でも別々に扱う
@@ -199,18 +215,73 @@ object AuthorGroup {
         return result
     }
 
+    // ---------------------------------------------------------------- 起動を速くする（2026-12-07、v0.1.14）
+    //  起動直後は、保存しておいたグループの一覧（[loadSaved]）だけで一覧をまとめて、すぐに表示する。
+    //  目印ファイルの確認（[refresh]）は表示した後に裏で行い、変わっていたときだけ表示を直す。
+    //  確かめるのは全フォルダではなく「一覧のフォルダの親」と「知っているグループ」だけ（親は同じものが多いので数が少ない）。
+
+    @Volatile
+    private var savedLoaded = false
+
+    @Volatile
+    private var savedSnapshot: String? = null
+
+    /** 保存の形: 1 行 1 グループ「場所 TAB 巻1 US 巻2 …」（US は 0x1F）。 */
+    fun encodeSaved(): String = infos.values.sortedBy { it.path }.joinToString("\n") { it.path + "\t" + it.order.joinToString("\u001F") }
+
+    fun decodeSaved(text: String): List<Pair<String, List<String>>> = text.lineSequence().mapNotNull { line ->
+        val tab = line.indexOf('\t')
+        if (tab <= 0) return@mapNotNull null
+        val order = line.substring(tab + 1).split('\u001F').filter { it.isNotEmpty() }
+        line.substring(0, tab) to order
+    }.toList()
+
+    /** 保存しておいたグループの一覧を読む（アプリが動いている間に 1 回だけ。ファイルは調べない）。 */
+    fun loadSaved(context: Context) {
+        if (savedLoaded) return
+        val text = context.mochiPrefs.authorGroups
+        decodeSaved(text).forEach { (path, order) -> infos.putIfAbsent(key(path), Info(path, order, -1L, 0L)) }
+        savedSnapshot = text
+        savedLoaded = true
+    }
+
+    /** グループの一覧が前回保存したときと違えば保存する。 */
+    fun save(context: Context) {
+        val text = encodeSaved()
+        if (text == savedSnapshot) return
+        context.mochiPrefs.authorGroups = text
+        savedSnapshot = text
+    }
+
     /**
-     * 2026-12-07: アルバム一覧の各フォルダとその親がグループかを、裏のスレッドで先に確かめておく（結果は覚えておく）。
-     * この後、画面のスレッドで [collapse]（cachedOnly = true）を呼んでもファイルを調べずに済む。
+     * 目印ファイルを確かめ直す（裏のスレッドで、一覧を表示した後に呼ぶ）。
+     * 確かめるのは一覧の各フォルダの親と、知っているグループだけ。グループの有無か巻の順が変わったら true。
      */
-    fun prefetch(dirs: List<Directory>) {
-        val seen = HashSet<String>()
+    fun refresh(dirs: List<Directory>): Boolean {
+        val before = encodeSaved()
+        val candidates = LinkedHashMap<String, String>()
+        infos.values.forEach { candidates[key(it.path)] = it.path }
         for (dir in dirs) {
             if (dir.path == FAVORITES || dir.path == RECYCLE_BIN) continue
-            if (seen.add(key(dir.path))) isGroup(dir.path)
             val parent = File(dir.path).parent ?: continue
-            if (seen.add(key(parent))) isGroup(parent)
+            candidates.putIfAbsent(key(parent), parent)
         }
+        val now = System.currentTimeMillis()
+        for ((k, path) in candidates) {
+            val marker = File(path, MARKER)
+            val stamp = marker.lastModified()
+            if (stamp == 0L && !marker.exists()) {
+                infos.remove(k)
+                covers.remove(k)
+                notGroups[k] = now
+                continue
+            }
+            notGroups.remove(k)
+            val old = infos[k]
+            infos[k] = if (old != null && old.stamp == stamp) Info(old.path, old.order, stamp, now)
+            else Info(path.trimEnd('/'), parseMarker(readText(marker)), stamp, now)
+        }
+        return encodeSaved() != before
     }
 
     /** ファイルを調べずに、前に確かめた結果だけで判定する（知らないフォルダはグループではないとみなす）。 */

@@ -108,6 +108,7 @@ class ExplorerActivity : SimpleActivity() {
                 setShowAsAction(android.view.MenuItem.SHOW_AS_ACTION_ALWAYS)
             }
             add(Menu.NONE, MENU_VIEW_TYPE, 100, org.fossify.commons.R.string.change_view_type)
+            add(Menu.NONE, MENU_NEW_FOLDER, 99, org.fossify.commons.R.string.create_new_folder)  // 2026-12-07: いま見ているフォルダの中に作る
             add(Menu.NONE, MENU_SETTINGS, 101, org.fossify.commons.R.string.settings)
         }
         QpTopBar.install(this, bar, getString(R.string.mochipic_album_title)) { sideMenu.toggle() }
@@ -122,6 +123,7 @@ class ExplorerActivity : SimpleActivity() {
                     showEntries()
                 }
                 item.itemId == MENU_SETTINGS -> launchSettings()
+                item.itemId == MENU_NEW_FOLDER -> org.fossify.commons.dialogs.CreateNewFolderDialog(this, currentPath) { load(keepScroll = true) }
                 else -> return@setOnMenuItemClickListener false
             }
             true
@@ -282,6 +284,7 @@ class ExplorerActivity : SimpleActivity() {
         private const val MENU_SORT = 1000
         private const val MENU_VIEW_TYPE = 1001
         private const val MENU_SETTINGS = 1002
+        private const val MENU_NEW_FOLDER = 1003
         private const val STATE_PATH = "mochipic_explorer_path"
         private const val SELF_PREFIX = "self:"
     }

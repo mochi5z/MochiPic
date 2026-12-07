@@ -190,4 +190,6 @@
     <string name="mochipic_manga_pick_again">画像を選ぶ</string>
     <string name="mochipic_manga_retry">もう一度送る</string>
     <string name="mochipic_manga_close">閉じる</string>
+    <string name="mochipic_load_trace">読み込みの記録</string>
+    <string name="mochipic_load_trace_none">まだ記録がありません（アルバム一覧を一度開いてください）</string>
 </resources>
