@@ -160,15 +160,18 @@ object AuthorGroup {
      * アルバム一覧で、グループの巻フォルダ（とグループ直下の画像のフォルダ）をグループ 1 項目にまとめる。
      * 何度当てても同じ結果になる（まとめた項目をもう一度渡してもそのまま）。
      */
-    fun collapse(dirs: List<Directory>): ArrayList<Directory> {
+    fun collapse(dirs: List<Directory>, cachedOnly: Boolean = false): ArrayList<Directory> {
+        // 2026-12-07: 画面のスレッドから呼ぶときは cachedOnly = true（ファイルを調べず、[prefetch] で確かめた結果だけを使う）。
+        // フォルダごとにファイルを調べると、フォルダが多い端末では起動時に「アプリが応答していません」になるため
+        val check: (String) -> Boolean = if (cachedOnly) ::isKnownGroup else ::isGroup
         val groupOf = java.util.IdentityHashMap<Directory, String>()   // 同じ内容の項目でも別々に扱う
         for (dir in dirs) {
             if (dir.path == FAVORITES || dir.path == RECYCLE_BIN) continue
             val parent = File(dir.path).parent ?: continue
             when {
                 // 自分がグループならそちらを先に（グループの中のグループでも、まとめ方が毎回同じになるように）
-                isGroup(dir.path) -> groupOf[dir] = dir.path
-                isGroup(parent) -> groupOf[dir] = parent
+                check(dir.path) -> groupOf[dir] = dir.path
+                check(parent) -> groupOf[dir] = parent
             }
         }
         if (groupOf.isEmpty()) return ArrayList(dirs)
@@ -191,13 +194,31 @@ object AuthorGroup {
                 result.add(list[0].apply { name = File(group).name })
                 continue
             }
-            result.add(merged(group, list))
+            result.add(merged(group, list, cachedOnly))
         }
         return result
     }
 
-    private fun merged(group: String, list: List<Directory>): Directory {
-        val order = orderVolumes(list.map { File(it.path).name }, savedOrder(group))
+    /**
+     * 2026-12-07: アルバム一覧の各フォルダとその親がグループかを、裏のスレッドで先に確かめておく（結果は覚えておく）。
+     * この後、画面のスレッドで [collapse]（cachedOnly = true）を呼んでもファイルを調べずに済む。
+     */
+    fun prefetch(dirs: List<Directory>) {
+        val seen = HashSet<String>()
+        for (dir in dirs) {
+            if (dir.path == FAVORITES || dir.path == RECYCLE_BIN) continue
+            if (seen.add(key(dir.path))) isGroup(dir.path)
+            val parent = File(dir.path).parent ?: continue
+            if (seen.add(key(parent))) isGroup(parent)
+        }
+    }
+
+    /** ファイルを調べずに、前に確かめた結果だけで判定する（知らないフォルダはグループではないとみなす）。 */
+    private fun isKnownGroup(path: String): Boolean = infos.containsKey(key(path))
+
+    private fun merged(group: String, list: List<Directory>, cachedOnly: Boolean): Directory {
+        val saved = if (cachedOnly) infos[key(group)]?.order.orEmpty() else savedOrder(group)
+        val order = orderVolumes(list.map { File(it.path).name }, saved)
         val direct = list.firstOrNull { key(it.path) == key(group) }
         val volumes = list.filter { key(it.path) != key(group) }.sortedBy { order.indexOf(File(it.path).name) }
         val ordered = listOfNotNull(direct) + volumes

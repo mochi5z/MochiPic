@@ -629,7 +629,7 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     }
 
     private fun checkDefaultSpamFolders() {
-        if (!config.spamFoldersChecked) {
+        if (!config.spamFoldersChecked) ensureBackgroundThread {  // MochiPic 2026-12-07: ファイルの確認は裏のスレッドで
             val spamFolders = arrayListOf(
                 "/storage/emulated/0/Android/data/com.facebook.orca/files/stickers"
             )
@@ -1269,6 +1269,9 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
 
         var isPlaceholderVisible = dirs.isEmpty()
 
+        // MochiPic 2026-12-07: 作者ごとのグループかどうか（フォルダごとのファイル確認）は、ここ（裏のスレッド）で先に済ませる。
+        // 画面のスレッドで調べると、フォルダが多い端末では起動時に「アプリが応答していません」になる
+        AuthorGroup.prefetch(dirs)
         runOnUiThread {
             checkPlaceholderVisibility(dirs)
             setupAdapter(dirs.clone() as ArrayList<Directory>)
@@ -1675,8 +1678,10 @@ class MainActivity : SimpleActivity(), DirectoryOperationsListener {
     ) {
         val currAdapter = binding.directoriesGrid.adapter
         // MochiPic: 2026-11-11 作者ごとのグループは、巻フォルダをまとめて 1 項目にする（AuthorGroup）
+        // 2026-12-07: 画面のスレッドではファイルを調べず、裏で確かめておいた結果（AuthorGroup.prefetch）だけを使う
         val distinctDirs = AuthorGroup.collapse(
-            dirs.distinctBy { it.path.getDistinctPath() }
+            dirs.distinctBy { it.path.getDistinctPath() },
+            cachedOnly = android.os.Looper.myLooper() == android.os.Looper.getMainLooper(),
         )
 
         val sortedDirs = getSortedDirectories(distinctDirs)
